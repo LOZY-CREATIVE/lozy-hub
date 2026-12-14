@@ -1630,8 +1630,10 @@ function leadMoveTo(id,novaFase,quiet){
   if(!l||l.stage===novaFase)return;
   if(!quiet)pushUndo('mover lead "'+l.empresa+'" para "'+novaFase+'"',['leads','projetos','orcamentos','propostas']);
   l.stage=novaFase;
+  /* não cria mais o projeto com nome padrão (= cliente): abre o modal pra escolher o nome.
+     setTimeout: em cascata (proposta aprovada/orçamento ganho) o chamador ainda vai renderizar. */
   if(novaFase==='Fechado'&&!S.projetos.some(p=>p.leadId===id))
-    S.projetos.push({id:uid('p'),nome:l.empresa,cliente:l.empresa,fase:'Briefing',entrega:null,leadId:id});
+    setTimeout(()=>{if(!S.projetos.some(p=>p.leadId===id))openProj(null,{cliente:l.empresa,leadId:id});},0);
   if(novaFase==='Fechado'||novaFase==='Perdido'){
     const alvoOrc=novaFase==='Fechado'?'Ganho':'Perdido';
     const alvoProp=novaFase==='Fechado'?'Aprovada':'Recusada';
@@ -2117,8 +2119,10 @@ function projetosDoCliente(cliente){return S.projetos.filter(p=>p.cliente===clie
 function demandasDoProjeto(p){
   return S.demandas.filter(d=>d.projetoId?d.projetoId===p.id:(d.cliente===p.cliente&&projetosDoCliente(p.cliente).length===1));
 }
+/* projetos concluídos (fase final, 'Entrega') ficam fora da lista — exceto o já vinculado, pra não perder o vínculo ao editar. */
 function demProjetoOpts(cliente,selectedId){
-  const mesmo=S.projetos.filter(p=>p.cliente===cliente),outros=S.projetos.filter(p=>p.cliente!==cliente);
+  const vis=S.projetos.filter(p=>p.fase!==FASES[FASES.length-1]||p.id===selectedId);
+  const mesmo=vis.filter(p=>p.cliente===cliente),outros=vis.filter(p=>p.cliente!==cliente);
   return '<option value="">Nenhum / avulsa</option>'+[...mesmo,...outros].map(p=>`<option value="${p.id}" ${selectedId===p.id?'selected':''}>${esc(p.nome)}${p.cliente!==cliente?' · '+esc(p.cliente):''}</option>`).join('');
 }
 function renderProjetos(c){
@@ -2151,11 +2155,12 @@ function renderProjetos(c){
       <button class="ibtn del" onclick="delProj('${p.id}')">✕</button></div></div></div>`;}).join(''):'<div class="col-empty">Nenhuma produção nesta etapa</div>'}</div></div>`;
     }).join('')}</div>`;
 }
+/* um modal por lead fechado sem projeto, em fila — o nome é sempre escolhido (sem padrão = cliente).
+   Cancelar um modal encerra a fila; os pulados viram candidatos de novo no próximo clique. */
 function importFechados(){
-  let n=0;
-  S.leads.filter(l=>l.stage==='Fechado'&&!S.projetos.some(p=>p.leadId===l.id)).forEach(l=>{
-    S.projetos.push({id:uid('p'),nome:l.empresa,cliente:l.empresa,fase:'Briefing',entrega:null,leadId:l.id});n++;});
-  save();render();
+  const l=S.leads.find(l=>l.stage==='Fechado'&&!S.projetos.some(p=>p.leadId===l.id));
+  if(!l){toast('Nenhum lead fechado sem projeto.');return;}
+  openProj(null,{cliente:l.empresa,leadId:l.id,fila:true});
 }
 function mvProj(id,d){const p=S.projetos.find(x=>x.id===id);const n=FASES.indexOf(p.fase)+d;if(n<0||n>=FASES.length)return;p.fase=FASES[n];save();render();}
 function delProj(id){softDel('projetos',id);}
@@ -2171,17 +2176,19 @@ function dupDem(id){
   S.demandas.push(novo);save();render();
   toast('Demanda duplicada como '+novo.uid+'.','Abrir',"openCard('demandas','"+novo.id+"')");
 }
-function openProj(id){
-  const p=id?S.projetos.find(x=>x.id===id):null;
+function openProj(id,pre){
+  const p=id?S.projetos.find(x=>x.id===id):null;pre=pre||{};
   openModal(p?'Editar projeto':'Novo projeto',`
-    <div class="field"><label>Nome do projeto</label><input id="m1" value="${esc(p?.nome)}"></div>
-    <div class="field"><label>Cliente</label><input id="m2" list="cl-list2" value="${esc(p?.cliente)}"><datalist id="cl-list2">${nomesConhecidos().map(c=>`<option>${esc(c)}</option>`).join('')}</datalist></div>
+    ${pre.leadId?`<p style="font-size:12.5px;color:var(--t2);margin:0 0 10px">Lead <b>${esc(pre.cliente)}</b> fechado — dê um nome a esta produção.</p>`:''}
+    <div class="field"><label>Nome do projeto</label><input id="m1" value="${esc(p?.nome)}" placeholder="Ex.: Campanha de verão 2027"></div>
+    <div class="field"><label>Cliente</label><input id="m2" list="cl-list2" value="${esc(p?.cliente??pre.cliente)}"><datalist id="cl-list2">${nomesConhecidos().map(c=>`<option>${esc(c)}</option>`).join('')}</datalist></div>
     <div class="f2"><div class="field"><label>Fase</label><select id="m3">${FASES.map(f=>`<option ${p?.fase===f?'selected':''}>${f}</option>`).join('')}</select></div>
     <div class="field"><label>Data de entrega</label><input id="m4" type="date" value="${p?.entrega||''}"></div></div>`,
-  ()=>{const v=k=>document.getElementById(k).value;if(!v('m1').trim())return;
+  ()=>{const v=k=>document.getElementById(k).value;if(!v('m1').trim()){toast('Dê um nome ao projeto.');document.getElementById('m1').focus();return;}
     const data={nome:v('m1').trim(),cliente:v('m2').trim(),fase:v('m3'),entrega:v('m4')||null};
-    if(p)Object.assign(p,data);else S.projetos.push({id:uid('p'),leadId:null,...data});
-    save();closeModal();render();});
+    if(p)Object.assign(p,data);else S.projetos.push({id:uid('p'),leadId:pre.leadId||null,...data});
+    save();closeModal();render();
+    if(pre.fila)setTimeout(()=>{if(S.leads.some(l=>l.stage==='Fechado'&&!S.projetos.some(x=>x.leadId===l.id)))importFechados();},0);});
 }
 
 function setTaskStatus(id,st){const t=S.tasks.find(x=>x.id===id);if(!t||t.status===st)return;pushUndo('mover tarefa "'+t.titulo+'" para "'+st+'"',['tasks']);taskTransicao(t,st);save();render();}

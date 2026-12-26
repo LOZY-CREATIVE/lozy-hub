@@ -2493,9 +2493,10 @@ function openAuditoriaIds(){
    Separado em função pura (buildBackupData) + wrapper de download (exportBackup)
    de propósito: a função pura é testável sem precisar simular clique de arquivo. */
 function buildBackupData(){
-  const keys=['leads','contatos','followups','demandas','tasks','projetos','fin','eventos','propostas','cbase','parc','assin','trash'];
+  /* tudo que está em KEYS, menos prefs (guarda o login do sync) */
+  const keys=KEYS.filter(k=>k!=='prefs');
   const out={_exportedAt:new Date().toISOString(),_countsSnapshot:{}};
-  keys.forEach(k=>{out[k]=S[k]||[];out._countsSnapshot[k]=(S[k]||[]).length;});
+  keys.forEach(k=>{if(Array.isArray(S[k])){out[k]=S[k];out._countsSnapshot[k]=S[k].length;}else if(S[k]!=null)out[k]=S[k];});
   return out;
 }
 /* ═══ Financeiro vindo do Fin Pessoal ═══
@@ -2565,7 +2566,7 @@ function exportBackup(){
   a.href=url;a.download='lozy-hub-backup-'+todayStr()+'.json';
   document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1500);
-  toast('Backup baixado — '+data._countsSnapshot.fin+' lançamentos, '+data._countsSnapshot.parc+' parcelamentos.');
+  toast('Backup completo baixado: '+Object.values(data._countsSnapshot).reduce((a,n)=>a+n,0)+' registros.');
 }
 
 /* ═══ FINANCEIRO (regras Central Lozy) — com filtros e ordenação independentes por aba ═══ */
